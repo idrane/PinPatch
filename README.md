@@ -200,7 +200,7 @@ When disabled, the overlay window is removed. In view mode, its hit test returns
 
 ZIP export asks `NSFileCoordinator` for a `.forUploading` snapshot of a prepared folder. The operating system creates the ZIP; PinPatch does not implement an archive format or choose per-file compression methods. It accepts only a nonempty regular output file and removes temporary export data when sharing ends.
 
-The repository skill is at [`skills/pinpatch-apply`](skills/pinpatch-apply). Copy that directory into your Codex skills directory to install it. It handles live simulator storage plus one or many supplied ZIPs and export folders, safely prepares and scans batch inputs, exposes screen and crop image paths for direct inspection, and records one-line results only after rechecking that each pin and revision is still current.
+The repository skill is at [`skills/pinpatch-apply`](skills/pinpatch-apply). Copy that directory into your Codex skills directory to install it. It scans live simulator storage or an extracted export folder with minimum-token output by default: intact notes, one useful element hint, one controller, and group instructions emitted once. Images are loaded only when text is insufficient (crop first, full screen only if needed). `scan_pending.py --full` provides diagnostic metadata and paths on demand. Result writes recheck the current revision and return only status. Related changes share searches and focused verification; already handled revisions are skipped. ZIPs and multiple inputs use the optional preparation/batch scripts documented in the skill’s `references/batch.md`; batch scans keep compact output and deduplicate identical revisions.
 
 ## Build and test reference
 

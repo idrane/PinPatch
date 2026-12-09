@@ -39,7 +39,7 @@ class SkillScriptTests(unittest.TestCase):
         return json.loads(completed.stdout)
 
     def test_scan_ignores_index_and_result_removes_current_revision_from_queue(self):
-        first = self.run_json(SCAN, "--root", self.root)
+        first = self.run_json(SCAN, "--root", self.root, "--full")
         self.assertEqual(first["pendingCount"], 1)
         self.assertEqual(first["pending"][0]["pinID"], PIN_ID)
         self.assertTrue(first["pending"][0]["cropImagePath"].endswith("assets/crop.png"))
@@ -52,7 +52,9 @@ class SkillScriptTests(unittest.TestCase):
             "--status", "resolved",
             "--summary", "Updated color.\nVerified focused tests.",
         )
-        self.assertEqual(result["summary"], "Updated color. Verified focused tests.")
+        self.assertEqual(result, {"status": "resolved"})
+        saved = json.loads((self.root / "results" / f"{PIN_ID}.json").read_text())
+        self.assertEqual(saved["summary"], "Updated color. Verified focused tests.")
         self.assertTrue((self.root / "results" / f"{PIN_ID}.json").is_file())
         self.assertEqual(self.run_json(SCAN, "--root", self.root)["pendingCount"], 0)
 
@@ -93,6 +95,48 @@ class SkillScriptTests(unittest.TestCase):
         self.assertEqual([item["status"] for item in payload["items"]], ["error", "error"])
         self.assertIn("which failed to prepare", payload["items"][1]["error"])
 
+    def test_compact_preserves_note_without_images_and_reduces_output(self):
+        full = self.run_json(SCAN, "--root", self.root, "--full")
+        shutil.rmtree(self.root / "pins" / PIN_ID / "assets")
+        lean = self.run_json(SCAN, "--root", self.root)
+        self.assertEqual(lean["pending"][0]["note"], full["pending"][0]["note"])
+        self.assertEqual(lean["pending"][0]["hint"], "save-button")
+        self.assertLess(len(json.dumps(lean)), len(json.dumps(full)) * 0.4)
+
+    def test_group_instructions_emitted_once(self):
+        other_id = "55555555-5555-4555-8555-555555555555"
+        other = self.root / "pins" / other_id
+        shutil.copytree(self.root / "pins" / PIN_ID, other)
+        record_path = other / "revisions" / REVISION_ID / "pin.json"
+        record = json.loads(record_path.read_text())
+        record["pinID"] = other_id
+        record_path.write_text(json.dumps(record))
+        group_id = "66666666-6666-4666-8666-666666666666"
+        group = self.root / "groups" / group_id
+        group.mkdir(parents=True)
+        (group / "group.json").write_text(json.dumps({
+            "groupID": group_id, "pinIDs": [PIN_ID, other_id], "instruction": "Match spacing"}))
+        lean = self.run_json(SCAN, "--root", self.root)
+        self.assertEqual(lean["pendingCount"], 2)
+        self.assertEqual(len(lean["groups"]), 1)
+        self.assertEqual(lean["groups"][0]["pinIDs"], [PIN_ID, other_id])
+        self.assertEqual(json.dumps(lean).count("Match spacing"), 1)
+
+    def test_invalid_result_does_not_hide_pending_pin(self):
+        results = self.root / "results"
+        results.mkdir(exist_ok=True)
+        (results / f"{PIN_ID}.json").write_text(json.dumps({
+            "pinID": PIN_ID, "processedRevisionID": REVISION_ID,
+            "status": "unknown", "summary": "invalid"}))
+        self.assertEqual(self.run_json(SCAN, "--root", self.root)["pendingCount"], 1)
+
+    def test_corrupt_optional_screen_does_not_drop_note(self):
+        screen = next((self.root / "screens").glob("*.json"))
+        screen.write_text("broken")
+        payload = self.run_json(SCAN, "--root", self.root)
+        self.assertEqual(payload["pendingCount"], 1)
+        self.assertTrue(payload["warnings"])
+
     def test_record_rejects_stale_revision(self):
         current = self.root / "pins" / PIN_ID / "current.json"
         current.write_text(json.dumps({"revisionID": "44444444-4444-4444-8444-444444444444"}), encoding="utf-8")
@@ -119,7 +163,7 @@ class SkillScriptTests(unittest.TestCase):
         shared.parent.mkdir()
         legacy.replace(shared)
 
-        pending = self.run_json(SCAN, "--root", self.root)["pending"][0]
+        pending = self.run_json(SCAN, "--root", self.root, "--full")["pending"][0]
         self.assertEqual(Path(pending["screenImagePath"]), shared.resolve())
 
     def test_batch_prepares_directories_and_zips_deduplicates_and_packages(self):
