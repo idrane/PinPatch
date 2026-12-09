@@ -15,7 +15,7 @@ RECORD = REPOSITORY / "skills/pinpatch-apply/scripts/record_result.py"
 PREPARE = REPOSITORY / "skills/pinpatch-apply/scripts/prepare_input.py"
 PREPARE_BATCH = REPOSITORY / "skills/pinpatch-apply/scripts/prepare_batch.py"
 SCAN_BATCH = REPOSITORY / "skills/pinpatch-apply/scripts/scan_batch.py"
-PACKAGE_BATCH = REPOSITORY / "skills/pinpatch-apply/scripts/package_batch.py"
+PACKAGE = REPOSITORY / "skills/pinpatch-apply/scripts/package_processed.py"
 PIN_ID = "22222222-2222-4222-8222-222222222222"
 REVISION_ID = "33333333-3333-4333-8333-333333333333"
 
@@ -122,7 +122,7 @@ class SkillScriptTests(unittest.TestCase):
         pending = self.run_json(SCAN, "--root", self.root)["pending"][0]
         self.assertEqual(Path(pending["screenImagePath"]), shared.resolve())
 
-    def test_batch_prepares_directories_and_zips_deduplicates_and_packages(self):
+    def test_batch_prepares_directories_in_place_and_extracts_zips(self):
         archive_base = Path(self.temporary.name) / "Export"
         archive = Path(shutil.make_archive(
             str(archive_base),
@@ -140,26 +140,39 @@ class SkillScriptTests(unittest.TestCase):
         )
         self.assertEqual(prepared["readyCount"], 2)
         self.assertEqual(prepared["duplicateCount"], 1)
-        roots = [Path(item["root"]) for item in prepared["items"] if item["status"] == "ready"]
+        ready = {item["inputType"]: item for item in prepared["items"] if item["status"] == "ready"}
+
+        self.assertEqual(Path(ready["directory"]["root"]), self.root.resolve())
+        self.assertIsNone(ready["directory"]["workDirectory"])
+        self.assertTrue(Path(ready["zip"]["root"]).is_relative_to(work.resolve()))
 
         scanned = self.run_json(
             SCAN_BATCH,
-            "--root", roots[0],
-            "--root", roots[1],
+            "--root", ready["directory"]["root"],
+            "--root", ready["zip"]["root"],
         )
         self.assertEqual(scanned["uniquePendingCount"], 1)
         self.assertEqual(len(scanned["duplicates"]), 1)
         self.assertEqual(scanned["duplicates"][0]["pinID"], PIN_ID)
 
-        packaged = self.run_json(
-            PACKAGE_BATCH,
-            "--root", roots[0],
-            "--root", roots[1],
-            "--output-dir", Path(self.temporary.name) / "processed",
+    def test_package_runs_only_on_request_and_never_overwrites(self):
+        output = Path(self.temporary.name) / "processed" / "PinPatch-processed.zip"
+        first = subprocess.run(
+            [sys.executable, str(PACKAGE), "--root", str(self.root), "--output", str(output)],
+            capture_output=True,
+            text=True,
         )
-        self.assertEqual(packaged["readyCount"], 2)
-        for item in packaged["items"]:
-            self.assertTrue(Path(item["output"]).is_file())
+        self.assertEqual(first.returncode, 0)
+        self.assertTrue(output.is_file())
+
+        second = subprocess.run(
+            [sys.executable, str(PACKAGE), "--root", str(self.root), "--output", str(output)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(second.returncode, 2)
+        self.assertIn("refusing to overwrite", second.stderr)
+        self.assertTrue(output.is_file())
 
     def test_prepare_rejects_zip_path_traversal(self):
         archive = Path(self.temporary.name) / "Unsafe.zip"
